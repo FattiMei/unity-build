@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(lua C)
 
-add_library(liblua STATIC
+list(APPEND LUA_SOURCES
 	lapi.c
 	lcode.c
 	lctype.c
@@ -35,6 +34,8 @@ add_library(liblua STATIC
 	lutf8lib.c
 	linit.c
 )
+
+add_library(liblua STATIC ${LUA_SOURCES})
 
 add_executable(lua lua.c)
 target_link_libraries(lua PRIVATE liblua m)
