@@ -2,43 +2,46 @@
 #include <clang-c/Index.h>
 
 
-class AstWalker {
-	// This class is used as a container for the data structures I need
-	// to discover colliding static declarations across translation units
-public:
-	AstWalker() {}
+bool is_top_scope(CXCursor c) {
+	CXCursor semantic_parent = clang_getCursorSemanticParent(c);
+	CXCursorKind kind = clang_getCursorKind(semantic_parent);
 
-	CXChildVisitResult visit_children(CXCursor current_cursor, CXCursor parent) {
-		CXCursorKind cursor_kind = clang_getCursorKind(current_cursor);
+	return kind == CXCursorKind::CXCursor_TranslationUnit;
+}
 
-		const bool is_declaration = (
-			(cursor_kind == CXCursorKind::CXCursor_FunctionDecl) or
-			(cursor_kind == CXCursorKind::CXCursor_VarDecl)
-		);
 
-		if (is_declaration) {
-			CXCursor lexical_parent = clang_getCursorLexicalParent(current_cursor);
-			const bool is_top_scope =
-				(clang_getCursorKind(lexical_parent) == CXCursorKind::CXCursor_TranslationUnit);
+static CXCursorSet static_decl_set;
 
-			if (is_top_scope) {
-				CXLinkageKind linkage_kind = clang_getCursorLinkage(current_cursor);
 
-				if (linkage_kind == CXLinkageKind::CXLinkage_Internal) {
-					CXString current_display_name =
-						clang_getCursorDisplayName(current_cursor);
+CXChildVisitResult print_static_def_use(CXCursor current_cursor, CXCursor parent, CXClientData client_data) {
+	CXCursorKind cursor_kind = clang_getCursorKind(current_cursor);
 
-					std::cerr << clang_getCString(current_display_name) << "\n";
-					clang_disposeString(current_display_name);
-				}
-			}
+	if (is_top_scope(current_cursor) and clang_isDeclaration(cursor_kind)) {
+		CXLinkageKind linkage_kind = clang_getCursorLinkage(current_cursor);
+
+		if (linkage_kind == CXLinkageKind::CXLinkage_Internal) {
+			clang_CXCursorSet_insert(static_decl_set, current_cursor);
 		}
+	} else if (cursor_kind == CXCursorKind::CXCursor_DeclRefExpr) {
+		CXCursor referenced_cursor = clang_getCursorReferenced(current_cursor);
 
-		return CXChildVisit_Recurse;
+		if (clang_CXCursorSet_contains(static_decl_set, referenced_cursor)) {
+			CXString current_cursor_name = clang_getCursorDisplayName(current_cursor);
+			CXString referenced_cursor_name = clang_getCursorDisplayName(referenced_cursor);
+
+			std::cout
+				<< clang_getCString(current_cursor_name)
+				<< " references "
+				<< clang_getCString(referenced_cursor_name)
+				<< "\n";
+
+			clang_disposeString(current_cursor_name);
+			clang_disposeString(referenced_cursor_name);
+		}
 	}
 
-private:
-};
+	return CXChildVisit_Recurse;
+}
 
 
 int main(int argc, char* argv[]) {
@@ -48,6 +51,8 @@ int main(int argc, char* argv[]) {
 	}
 
 	for (int i = 1; i < argc; ++i) {
+		static_decl_set = clang_createCXCursorSet();
+
 		CXIndex index = clang_createIndex(0, 0);
 		CXTranslationUnit unit = clang_parseTranslationUnit(
 			index,
@@ -58,16 +63,15 @@ int main(int argc, char* argv[]) {
 		);
 		CXCursor cursor = clang_getTranslationUnitCursor(unit);
 
-		AstWalker walker;
 		clang_visitChildren(
 			cursor,
-			[](CXCursor current_cursor, CXCursor parent, CXClientData client_data) {
-				AstWalker* walker = (AstWalker*)client_data;
-
-				return walker->visit_children(current_cursor, parent);
-			},
-			&walker
+			print_static_def_use,
+			nullptr
 		);
+
+		clang_disposeTranslationUnit(unit);
+		clang_disposeIndex(index);
+		clang_disposeCXCursorSet(static_decl_set);
 	}
 
 	return 0;
