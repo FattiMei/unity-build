@@ -47,3 +47,20 @@ static int foo() {
 A string substitution will change the user comments, local variables and struct member accesses.
 We need a *semantic* substitution
 
+### Why macros complicate the analysis
+Some variable or function references may be hidden behind macro expansions.
+Consider this example
+
+```c
+#define CHECK(x) do { if (!check(x)) exit(1); } while (0);
+
+static int check(int x);
+
+int main(int argc, char* argv[]) {
+    CHECK(argc);
+}
+```
+
+the function `check` is referenced inside the `CHECK` macro expansion.
+This makes it difficult to track where to apply the substitution.
+
